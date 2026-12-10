@@ -67,6 +67,7 @@ export async function dataForSeoSearch({
       .filter(item => item.type === "organic" && item.rank_group)
       .map(item => ({
         position: Number(item.rank_group),
+        title: item.title || "",
         url: item.url,
         domain: item.domain || safeHost(item.url)
       }))

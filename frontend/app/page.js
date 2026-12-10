@@ -1,12 +1,76 @@
 
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import Scene3D from "./Scene3D";
 
 const API =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
 
 const INACTIVITY_LIMIT = 15 * 60 * 1000;
+const CLICK_EFFECT_CLASSES = [
+  "click-3d-primary",
+  "click-3d-google",
+  "click-3d-github",
+  "click-3d-toggle",
+  "click-3d-theme",
+  "click-3d-navigation",
+  "click-3d-auth-action",
+  "click-3d-dashboard-action"
+];
+
+function playControlEffect(event) {
+  if (!(event.target instanceof Element)) return;
+
+  const control = event.target.closest("button, a, [role='button']");
+  if (!control || control.matches(":disabled")) return;
+
+  const effectClass = control.matches(".auth-submit, .btn-primary")
+    ? "click-3d-primary"
+    : control.matches(".auth-provider-button[aria-label*='Google']")
+      ? "click-3d-google"
+      : control.matches(".auth-provider-button[aria-label*='GitHub']")
+        ? "click-3d-github"
+        : control.matches(".auth-method-button")
+          ? "click-3d-toggle"
+          : control.matches(".theme-toggle")
+            ? "click-3d-theme"
+            : control.closest(".dashboard-sidebar")
+              ? "click-3d-navigation"
+              : control.closest(".auth-screen")
+                ? "click-3d-auth-action"
+                : "click-3d-dashboard-action";
+
+  window.requestAnimationFrame(() => {
+    if (!control.isConnected) return;
+
+    control.classList.remove(...CLICK_EFFECT_CLASSES);
+    void control.offsetWidth;
+    control.classList.add(effectClass);
+  });
+}
+
+function tiltAuthCard(event) {
+  if (event.pointerType === "touch") return;
+
+  const bounds = event.currentTarget.getBoundingClientRect();
+  const horizontal = (event.clientX - bounds.left) / bounds.width - 0.5;
+  const vertical = (event.clientY - bounds.top) / bounds.height - 0.5;
+
+  event.currentTarget.style.setProperty(
+    "--card-tilt-x",
+    `${(-vertical * 7).toFixed(2)}deg`
+  );
+  event.currentTarget.style.setProperty(
+    "--card-tilt-y",
+    `${(horizontal * 8).toFixed(2)}deg`
+  );
+}
+
+function resetAuthCardTilt(event) {
+  event.currentTarget.style.setProperty("--card-tilt-x", "0deg");
+  event.currentTarget.style.setProperty("--card-tilt-y", "0deg");
+}
 
 async function api(path, options = {}) {
   const response = await fetch(`${API}${path}`, {
@@ -68,10 +132,156 @@ function Stat({ label, value, hint }) {
   );
 }
 
+function GoogleMark() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.27-2.09 3.57-5.17 3.57-8.64Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.96-1.08 7.95-2.92l-3.87-3c-1.08.72-2.47 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.98H1.25v3.09A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.25 14.25a7.2 7.2 0 0 1 0-4.5V6.66h-4a12 12 0 0 0 0 10.68l4-3.09Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.77c1.77 0 3.35.61 4.6 1.8l3.43-3.43A11.47 11.47 0 0 0 12 0 12 12 0 0 0 1.25 6.66l4 3.09C6.2 6.89 8.86 4.77 12 4.77Z"
+      />
+    </svg>
+  );
+}
+
+function GithubMark() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="h-6 w-6 fill-current"
+    >
+      <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.27-.01-.99-.02-1.94-3.2.7-3.87-1.55-3.87-1.55-.53-1.34-1.28-1.7-1.28-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.3 1.19-3.11-.12-.29-.52-1.47.11-3.06 0 0 .97-.31 3.18 1.19a11.07 11.07 0 0 1 5.79 0c2.21-1.5 3.18-1.19 3.18-1.19.63 1.59.23 2.77.11 3.06.74.81 1.19 1.85 1.19 3.11 0 4.42-2.69 5.4-5.25 5.69.41.36.77 1.06.77 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+    </svg>
+  );
+}
+
+function SerpListings({ projectId, result }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+
+    setLoading(true);
+    setError("");
+
+    api(`/projects/${projectId}/results/${result._id}/serp`)
+      .then(output => {
+        if (!cancelled) setData(output);
+      })
+      .catch(requestError => {
+        if (!cancelled) setError(requestError.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, result._id]);
+
+  return (
+    <tr>
+      <td colSpan={7} className="p-4 bg-slate-50">
+        {loading && (
+          <p className="text-sm text-slate-500">
+            Loading organic search results...
+          </p>
+        )}
+
+        {error && (
+          <p className="text-sm text-rose-600">
+            Could not load SERP listings: {error}
+          </p>
+        )}
+
+        {!loading && !error && data && !data.hasSerpResults && (
+          <p className="text-sm text-slate-500">
+            Listings were not saved for this older check. Run it again with
+            search depth set to Top 100 to view the organic results.
+          </p>
+        )}
+
+        {!loading && !error && data?.hasSerpResults && !data.results.length && (
+          <p className="text-sm text-slate-500">
+            No organic listings were returned for this check.
+          </p>
+        )}
+
+        {!loading && !error && data?.results.length > 0 && (
+          <>
+            <p className="text-sm text-slate-600 mb-3">
+              Showing {data.results.length} organic listings from the top{" "}
+              {data.depth} requested for "{data.keywordText}".
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="text-slate-500 bg-white">
+                  <tr>
+                    <th className="p-2">Position</th>
+                    <th className="p-2">Title</th>
+                    <th className="p-2">Domain</th>
+                    <th className="p-2">URL</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.results.map(item => {
+                    const safeUrl = /^https?:\/\//i.test(item.url || "");
+
+                    return (
+                      <tr
+                        key={`${item.position}-${item.url}`}
+                        className="border-t border-slate-200"
+                      >
+                        <td className="p-2 font-semibold">{item.position}</td>
+                        <td className="p-2">{item.title || "—"}</td>
+                        <td className="p-2">{item.domain || "—"}</td>
+                        <td className="p-2 max-w-sm truncate">
+                          {safeUrl ? (
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-600 hover:underline"
+                            >
+                              {item.url}
+                            </a>
+                          ) : (
+                            item.url || "—"
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </td>
+    </tr>
+  );
+}
+
 export default function Home() {
   const [user, setUser] = useState(null);
   const [authMode, setAuthMode] = useState("login");
   const [authStep, setAuthStep] = useState("form");
+  const [authFormOpen, setAuthFormOpen] = useState(false);
 const [loginMethod, setLoginMethod] = useState("password");
 const [otp, setOtp] = useState("");
 const [otpEmail, setOtpEmail] = useState("");
@@ -94,6 +304,7 @@ const [resetPassword, setResetPassword] = useState("");
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [keywords, setKeywords] = useState([]);
   const [results, setResults] = useState([]);
+  const [expandedResultId, setExpandedResultId] = useState("");
   const [selectedKeywordIds, setSelectedKeywordIds] = useState([]);
   const [editingKeyword, setEditingKeyword] = useState(null);
 
@@ -107,10 +318,14 @@ const [resetPassword, setResetPassword] = useState("");
   const [keywordText, setKeywordText] = useState("");
   const [location, setLocation] = useState("India");
   const [device, setDevice] = useState("desktop");
-  const [depth, setDepth] = useState(10);
+  const [depth, setDepth] = useState(100);
 
   const [competitor, setCompetitor] = useState("");
   const [scheduleCron, setScheduleCron] = useState("0 6 * * *");
+  const [authorityTarget, setAuthorityTarget] = useState("");
+  const [authorityResult, setAuthorityResult] = useState(null);
+  const [authorityError, setAuthorityError] = useState("");
+  const [authorityBusy, setAuthorityBusy] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -125,10 +340,25 @@ const [resetPassword, setResetPassword] = useState("");
   const [liveStatus, setLiveStatus] = useState("disconnected");
   const [jobProgress, setJobProgress] = useState({});
   const [failedJobs, setFailedJobs] = useState([]);
+  const [checkInProgress, setCheckInProgress] = useState(false);
 
   const eventSourceRef = useRef(null);
   const inactivityTimerRef = useRef(null);
   const logoutInProgressRef = useRef(false);
+  const checkRunRef = useRef(0);
+
+  function openAuthForm(mode) {
+    setAuthMode(mode);
+    setAuthStep("form");
+    setLoginMethod("password");
+    setMessage("");
+    setAuthFormOpen(true);
+  }
+
+  function closeAuthForm() {
+    setMessage("");
+    setAuthFormOpen(false);
+  }
 
   // Load saved theme once. Keep this hook at Home() top level.
   useEffect(() => {
@@ -186,7 +416,7 @@ const [resetPassword, setResetPassword] = useState("");
     return list;
   }
 
-  async function refreshData(id = projectId) {
+  async function refreshData(id = projectId, runId) {
     if (!id) {
       setKeywords([]);
       setResults([]);
@@ -198,6 +428,10 @@ const [resetPassword, setResetPassword] = useState("");
       api(`/projects/${id}/results`)
     ]);
 
+    if (runId !== undefined && checkRunRef.current !== runId) {
+      return;
+    }
+
     setKeywords(keywordList);
     setResults(resultList);
   }
@@ -207,6 +441,33 @@ const [resetPassword, setResetPassword] = useState("");
     api("/auth/me")
       .then(data => setUser(data.user))
       .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oauthError = params.get("oauthError");
+
+    if (!oauthError) return;
+
+    const messages = {
+      google_not_configured:
+        "Google sign-in is not configured in the backend.",
+      github_not_configured:
+        "GitHub sign-in is not configured in the backend.",
+      oauth_cancelled: "Sign-in was cancelled.",
+      oauth_failed: "Sign-in failed. Please try again."
+    };
+
+    setMessage(messages[oauthError] || "Sign-in failed. Please try again.");
+    setAuthFormOpen(true);
+    params.delete("oauthError");
+
+    const query = params.toString();
+    window.history.replaceState(
+      {},
+      "",
+      `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`
+    );
   }, []);
 
   // Log out after 15 minutes without direct user activity.
@@ -283,6 +544,9 @@ const [resetPassword, setResetPassword] = useState("");
 
   // Load selected project's keywords and ranking results.
   useEffect(() => {
+    checkRunRef.current += 1;
+    setCheckInProgress(false);
+    setExpandedResultId("");
     setSelectedKeywordIds([]);
     setEditingKeyword(null);
 
@@ -366,6 +630,10 @@ const [resetPassword, setResetPassword] = useState("");
   }, [user, projectId]);
 
  // Authentication: registration and password login.
+function startOAuth(provider) {
+  window.location.assign(`${API}/auth/oauth/${provider}`);
+}
+
 async function submitAuth(event) {
   event.preventDefault();
   setBusy(true);
@@ -812,14 +1080,16 @@ async function submitPasswordReset(event) {
 
   // Start rank check.
   async function startCheck() {
-    if (!projectId) return;
+    if (!projectId || checkInProgress) return;
 
+    const checkedProjectId = projectId;
+    const runId = ++checkRunRef.current;
     setBusy(true);
     setFailedJobs([]);
     setJobProgress({});
 
     try {
-      const output = await api(`/projects/${projectId}/check`, {
+      const output = await api(`/projects/${checkedProjectId}/check`, {
         method: "POST",
         body: JSON.stringify({
           depth,
@@ -828,13 +1098,133 @@ async function submitPasswordReset(event) {
         })
       });
 
-      setMessage(
-        `Queued ${output.queued} keyword checks. Live results will appear as each keyword finishes.`
+      if (checkRunRef.current !== runId) return;
+
+      const jobIds = Array.isArray(output.jobIds)
+        ? output.jobIds
+        : [];
+
+      setJobProgress(
+        Object.fromEntries(
+          jobIds.map(jobId => [
+            jobId,
+            { percent: 0, stage: "Queued" }
+          ])
+        )
       );
+      setCheckInProgress(jobIds.length > 0);
+      setMessage(
+        `Queued ${jobIds.length} keyword checks. They will run one at a time, and each result will appear as it finishes.`
+      );
+
+      if (jobIds.length) {
+        void monitorCheckJobs(checkedProjectId, jobIds, runId);
+      }
     } catch (error) {
       setMessage(error.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function monitorCheckJobs(id, jobIds, runId) {
+    let completed = 0;
+    let failed = 0;
+
+    try {
+      for (const jobId of jobIds) {
+        let terminal = false;
+
+        while (!terminal && checkRunRef.current === runId) {
+          const job = await api(
+            `/projects/${id}/jobs/${jobId}`
+          );
+
+          if (checkRunRef.current !== runId) return;
+
+          if (job.state === "completed") {
+            completed += 1;
+            setJobProgress(old => ({
+              ...old,
+              [jobId]: {
+                ...old[jobId],
+                keyword: job.keyword,
+                percent: 100,
+                stage: "Complete"
+              }
+            }));
+
+            if (job.ranking) {
+              setResults(old => [
+                job.ranking,
+                ...old.filter(item => item._id !== job.ranking._id)
+              ].slice(0, 1000));
+            } else {
+              await refreshData(id, runId);
+            }
+
+            terminal = true;
+            continue;
+          }
+
+          if (job.state === "failed") {
+            failed += 1;
+            setJobProgress(old => ({
+              ...old,
+              [jobId]: {
+                ...old[jobId],
+                keyword: job.keyword,
+                percent: 0,
+                stage: "Failed"
+              }
+            }));
+            setFailedJobs(old => [
+              ...old.filter(item => item.jobId !== jobId),
+              {
+                jobId,
+                failedReason: job.failedReason || "Rank check failed"
+              }
+            ]);
+            terminal = true;
+            continue;
+          }
+
+          const progress =
+            job.progress && typeof job.progress === "object"
+              ? job.progress
+              : {};
+
+          setJobProgress(old => ({
+            ...old,
+            [jobId]: {
+              ...old[jobId],
+              ...progress,
+              keyword: job.keyword || progress.keyword,
+              percent: progress.percent || 0,
+              stage:
+                progress.stage ||
+                (job.state === "active" ? "Checking ranking" : "Queued")
+            }
+          }));
+
+          await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+
+        if (checkRunRef.current !== runId) return;
+      }
+    } catch (error) {
+      if (checkRunRef.current === runId) {
+        setCheckInProgress(false);
+        setMessage(`Could not monitor ranking checks: ${error.message}`);
+      }
+      return;
+    }
+
+    if (checkRunRef.current === runId) {
+      setCheckInProgress(false);
+      setMessage(
+        `Rank checks finished: ${completed} completed, ${failed} failed.`
+      );
     }
   }
 
@@ -906,6 +1296,26 @@ async function submitPasswordReset(event) {
       setMessage("Schedule saved.");
     } catch (error) {
       setMessage(error.message);
+    }
+  }
+
+  async function checkAuthority(event) {
+    event.preventDefault();
+    setAuthorityBusy(true);
+    setAuthorityError("");
+    setAuthorityResult(null);
+
+    try {
+      const result = await api("/authority/check", {
+        method: "POST",
+        body: JSON.stringify({ target: authorityTarget })
+      });
+
+      setAuthorityResult(result);
+    } catch (error) {
+      setAuthorityError(error.message);
+    } finally {
+      setAuthorityBusy(false);
     }
   }
 
@@ -992,7 +1402,11 @@ async function submitPasswordReset(event) {
     const isForgotScreen = authStep === "forgot";
 
     return (
-      <main className="auth-screen relative min-h-screen overflow-hidden flex items-center justify-center p-5">
+      <main
+        className="auth-screen relative min-h-screen overflow-hidden flex items-center justify-center p-5"
+        onClickCapture={playControlEffect}
+      >
+        <Scene3D variant="auth" />
         <div className="auth-glow auth-glow-one" />
         <div className="auth-glow auth-glow-two" />
 
@@ -1048,8 +1462,77 @@ async function submitPasswordReset(event) {
             </div>
           </section>
 
-          <div className="auth-card w-full max-w-md mx-auto">
+          <div
+            className={`auth-card w-full max-w-md mx-auto ${
+              authFormOpen ? "auth-card-form-open" : "auth-card-welcome"
+            }`}
+            onPointerMove={tiltAuthCard}
+            onPointerLeave={resetAuthCardTilt}
+          >
+            {!authFormOpen ? (
+              <section className="auth-launch-panel" aria-label="Welcome to RankPilot">
+                <div className="auth-launch-brand">
+                  <div className="brand-mark">R</div>
+                  <div>
+                    <p className="auth-launch-brand-name">RANKPILOT</p>
+                    <p className="auth-launch-brand-caption">
+                      SEO INTELLIGENCE PLATFORM
+                    </p>
+                  </div>
+                </div>
 
+                <div className="auth-launch-visual" aria-hidden="true">
+                  <div className="auth-launch-orbit auth-launch-orbit-one" />
+                  <div className="auth-launch-orbit auth-launch-orbit-two" />
+                  <div className="auth-launch-core">R</div>
+                  <span className="auth-launch-float">RANK +12</span>
+                  <span className="auth-launch-float auth-launch-float-two">
+                    TOP 100
+                  </span>
+                </div>
+
+                <span className="auth-welcome">YOUR SEARCH GROWTH STARTS HERE</span>
+                <h2 className="auth-launch-title">
+                  Find your next move.
+                </h2>
+                <p className="auth-launch-description">
+                  Track rankings, uncover opportunities, and grow with a
+                  clearer view of your search performance.
+                </p>
+
+                <div className="auth-launch-actions">
+                  <button
+                    type="button"
+                    className="auth-launch-primary"
+                    onClick={() => openAuthForm("login")}
+                  >
+                    Sign in to RankPilot <span aria-hidden="true">→</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="auth-launch-secondary"
+                    onClick={() => openAuthForm("register")}
+                  >
+                    Create an account
+                  </button>
+                </div>
+
+                <p className="auth-launch-note">
+                  Secure access to your SEO workspace
+                </p>
+              </section>
+            ) : (
+              <div
+                key={`${authStep}-${authMode}`}
+                className="auth-form-stage"
+              >
+                <button
+                  type="button"
+                  className="auth-form-back"
+                  onClick={closeAuthForm}
+                >
+                  <span aria-hidden="true">←</span> Welcome
+                </button>
             <div className="lg:hidden flex items-center gap-3 mb-8">
               <div className="brand-mark">R</div>
               <div>
@@ -1315,6 +1798,7 @@ async function submitPasswordReset(event) {
                     <input
                       className="field auth-input"
                       placeholder="Enter your name"
+                      autoFocus={authMode === "register"}
                       value={auth.name}
                       onChange={event =>
                         setAuth({ ...auth, name: event.target.value })
@@ -1331,6 +1815,7 @@ async function submitPasswordReset(event) {
                     className="field auth-input"
                     type="email"
                     placeholder="you@example.com"
+                    autoFocus={authMode === "login"}
                     value={auth.email}
                     onChange={event =>
                       setAuth({ ...auth, email: event.target.value })
@@ -1348,7 +1833,7 @@ async function submitPasswordReset(event) {
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        className={`rounded-lg border p-3 text-sm font-bold ${
+                        className={`auth-method-button rounded-lg border p-3 text-sm font-bold ${
                           loginMethod === "password"
                             ? "border-blue-600 bg-blue-50 text-blue-700"
                             : "border-slate-200 text-slate-600"
@@ -1360,7 +1845,7 @@ async function submitPasswordReset(event) {
 
                       <button
                         type="button"
-                        className={`rounded-lg border p-3 text-sm font-bold ${
+                        className={`auth-method-button rounded-lg border p-3 text-sm font-bold ${
                           loginMethod === "otp"
                             ? "border-blue-600 bg-blue-50 text-blue-700"
                             : "border-slate-200 text-slate-600"
@@ -1420,6 +1905,38 @@ async function submitPasswordReset(event) {
                         : "Sign In →"}
                 </button>
 
+                <div className="flex items-center gap-3 mt-6 text-xs text-slate-400">
+                  <span className="h-px flex-1 bg-slate-200" />
+                  <span>or continue with</span>
+                  <span className="h-px flex-1 bg-slate-200" />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 mt-4">
+                  <button
+                    type="button"
+                    className="auth-provider-button"
+                    aria-label="Continue with Google"
+                    title="Continue with Google"
+                    onClick={() => startOAuth("google")}
+                    disabled={busy}
+                  >
+                    <GoogleMark />
+                    <span className="sr-only">Continue with Google</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="auth-provider-button"
+                    aria-label="Continue with GitHub"
+                    title="Continue with GitHub"
+                    onClick={() => startOAuth("github")}
+                    disabled={busy}
+                  >
+                    <GithubMark />
+                    <span className="sr-only">Continue with GitHub</span>
+                  </button>
+                </div>
+
                 <div className="auth-switch text-center mt-7">
                   <span>
                     {authMode === "login"
@@ -1447,7 +1964,10 @@ async function submitPasswordReset(event) {
             )}
 
             {message && (
-              <p className="text-sm text-rose-600 mt-5 text-center">
+              <p
+                key={message}
+                className="auth-feedback-message text-sm text-rose-600 mt-5 text-center"
+              >
                 {message}
               </p>
             )}
@@ -1455,6 +1975,8 @@ async function submitPasswordReset(event) {
             <p className="text-center text-xs text-slate-400 mt-8">
               © 2026 RankPilot SEO. All rights reserved.
             </p>
+              </div>
+            )}
           </div>
         </div>
       </main>
@@ -1469,7 +1991,11 @@ async function submitPasswordReset(event) {
   ).length;
 
   return (
-    <main className={`dashboard-shell theme-${theme}`}>
+    <main
+      className={`dashboard-shell theme-${theme}`}
+      onClickCapture={playControlEffect}
+    >
+      <Scene3D variant="dashboard" />
       <header className="dashboard-header px-5 py-4">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
 
@@ -1551,7 +2077,8 @@ async function submitPasswordReset(event) {
               { id: "keywords", icon: "⌕", label: "Keywords" },
               { id: "competitors", icon: "◎", label: "Competitors" },
               { id: "history", icon: "◷", label: "Ranking History" },
-              { id: "schedule", icon: "▦", label: "Schedule" }
+              { id: "schedule", icon: "▦", label: "Schedule" },
+              { id: "authority", icon: "◉", label: "Authority Check" }
             ].map(item => (
               <button
                 key={item.id}
@@ -1842,9 +2369,13 @@ async function submitPasswordReset(event) {
                     <button
                       className="btn-primary"
                       onClick={startCheck}
-                      disabled={busy || !keywords.length}
+                      disabled={busy || checkInProgress || !keywords.length}
                     >
-                      {busy ? "Please wait..." : "Start rank checking"}
+                      {checkInProgress
+                        ? "Checking keywords..."
+                        : busy
+                          ? "Please wait..."
+                          : "Start rank checking"}
                     </button>
 
                     <button
@@ -1881,22 +2412,22 @@ async function submitPasswordReset(event) {
                       <div className="flex justify-between text-xs text-slate-500">
                         <span>Keyword job progress</span>
                         <span>
-                          {completedCount} completed notifications
+                          {completedCount} / {progressValues.length} completed
                         </span>
                       </div>
 
                       <div className="mt-2 space-y-2 max-h-40 overflow-auto">
                         {Object.entries(jobProgress)
-                          .slice(-15)
+                          .slice(0, 15)
                           .map(([id, value]) => (
                             <div key={id} className="text-xs">
                               <div className="flex justify-between">
                                 <span>
-                                  {value?.stage || "Queued"}
+                                  {value?.keyword || value?.stage || "Queued"}
                                 </span>
 
                                 <span>
-                                  {value?.percent || 0}%
+                                  {value?.stage || "Queued"} · {value?.percent || 0}%
                                 </span>
                               </div>
 
@@ -1981,6 +2512,87 @@ async function submitPasswordReset(event) {
                   </div>
                 </section>
               </div>
+            )}
+
+            {project && tab === "overview" && (
+              <section className="panel p-5">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="font-bold text-lg">
+                    Latest ranking results
+                  </h2>
+                  {checkInProgress && (
+                    <span className="text-sm text-blue-600">
+                      Updating as each keyword finishes
+                    </span>
+                  )}
+                </div>
+
+                {results.length ? (
+                  <div className="overflow-x-auto mt-4">
+                    <table className="w-full text-sm text-left">
+                      <thead className="text-slate-500 bg-slate-50">
+                        <tr>
+                          <th className="p-3">Keyword</th>
+                          <th className="p-3">Position</th>
+                          <th className="p-3">Location</th>
+                          <th className="p-3">Device</th>
+                          <th className="p-3">Ranking URL</th>
+                          <th className="p-3">Checked</th>
+                          <th className="p-3">SERP</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {results.slice(0, 20).map(row => (
+                          <Fragment key={row._id}>
+                            <tr className="border-t">
+                              <td className="p-3 font-medium">
+                                {row.keywordText}
+                              </td>
+                              <td className="p-3">
+                                {row.position ?? `Not in top ${row.depth || 100}`}
+                              </td>
+                              <td className="p-3">{row.location}</td>
+                              <td className="p-3 capitalize">{row.device}</td>
+                              <td className="p-3 max-w-xs truncate">
+                                {row.rankingUrl || "—"}
+                              </td>
+                              <td className="p-3">
+                                {new Date(row.checkedAt).toLocaleString()}
+                              </td>
+                              <td className="p-3">
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  aria-expanded={expandedResultId === row._id}
+                                  onClick={() =>
+                                    setExpandedResultId(current =>
+                                      current === row._id ? "" : row._id
+                                    )
+                                  }
+                                >
+                                  {expandedResultId === row._id
+                                    ? "Hide listings"
+                                    : "View listings"}
+                                </button>
+                              </td>
+                            </tr>
+                            {expandedResultId === row._id && (
+                              <SerpListings
+                                projectId={projectId}
+                                result={row}
+                              />
+                            )}
+                          </Fragment>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="text-center text-slate-500 p-6">
+                    No ranking results yet. Start a check to see results here.
+                  </p>
+                )}
+              </section>
             )}
 
             {/* Keywords tab */}
@@ -2262,6 +2874,21 @@ async function submitPasswordReset(event) {
               <History results={results} />
             )}
 
+            {tab === "authority" && (
+              <AuthorityCheck
+                target={authorityTarget}
+                onTargetChange={value => {
+                  setAuthorityTarget(value);
+                  setAuthorityError("");
+                  setAuthorityResult(null);
+                }}
+                onSubmit={checkAuthority}
+                busy={authorityBusy}
+                error={authorityError}
+                result={authorityResult}
+              />
+            )}
+
             {/* Schedule tab */}
             {project && tab === "schedule" && (
               <section className="panel p-5 max-w-2xl">
@@ -2305,6 +2932,158 @@ async function submitPasswordReset(event) {
         </div>
       </div>
     </main>
+  );
+}
+
+function AuthorityCheck({
+  target,
+  onTargetChange,
+  onSubmit,
+  busy,
+  error,
+  result
+}) {
+  const formatMetric = value =>
+    value === null || value === undefined
+      ? "No data"
+      : Number(value).toLocaleString();
+
+  const metrics = result
+    ? [
+        {
+          label: "DataForSEO Rank",
+          value: result.rank === null ? "No data" : `${result.rank}/100`,
+          hint: "Provider-specific backlink rank"
+        },
+        {
+          label: "Website spam score",
+          value: formatMetric(result.targetSpamScore),
+          hint: "Spam score for the target"
+        },
+        {
+          label: "Backlink spam score",
+          value: formatMetric(result.backlinksSpamScore),
+          hint: "Spam score of the target's backlinks"
+        },
+        {
+          label: "Backlinks",
+          value: formatMetric(result.backlinks),
+          hint: "Discovered links"
+        },
+        {
+          label: "Referring domains",
+          value: formatMetric(result.referringDomains),
+          hint: "Domains linking to this target"
+        },
+        {
+          label: "Crawled pages",
+          value: formatMetric(result.crawledPages),
+          hint: "Pages found by the provider"
+        }
+      ]
+    : [];
+
+  return (
+    <div className="space-y-5">
+      <section className="panel p-6 max-w-4xl">
+        <div className="flex items-start gap-4">
+          <div
+            className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-blue-100 text-2xl text-blue-700"
+            aria-hidden="true"
+          >
+            ◉
+          </div>
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-600">
+              Global website metrics
+            </p>
+            <h1 className="mt-1 text-2xl font-black">
+              Authority &amp; Spam Check
+            </h1>
+            <p className="mt-2 max-w-2xl text-sm text-slate-500">
+              Check a public domain or webpage from anywhere in the world.
+              Results use DataForSEO&apos;s global backlink index.
+            </p>
+          </div>
+        </div>
+
+        <form className="mt-6" onSubmit={onSubmit}>
+          <label
+            className="mb-2 block text-sm font-semibold"
+            htmlFor="authority-target"
+          >
+            Website domain or page URL
+          </label>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <input
+              id="authority-target"
+              className="field min-w-0 flex-1"
+              type="text"
+              inputMode="url"
+              maxLength={2048}
+              placeholder="example.com or https://example.com/page"
+              value={target}
+              onChange={event => onTargetChange(event.target.value)}
+              required
+            />
+            <button
+              className="btn-primary min-h-11 shrink-0"
+              type="submit"
+              disabled={busy}
+            >
+              {busy ? "Checking website..." : "Check website"}
+            </button>
+          </div>
+        </form>
+
+        <p className="mt-3 text-xs leading-5 text-slate-500">
+          Each check uses the DataForSEO Backlinks API and may incur provider
+          charges. RankPilot limits each signed-in account to 10 checks per minute.
+        </p>
+
+        {error && (
+          <p className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700" role="alert">
+            {error}
+          </p>
+        )}
+      </section>
+
+      {result && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {metrics.map(metric => (
+              <section className="panel p-5" key={metric.label}>
+                <p className="text-sm font-semibold text-slate-500">
+                  {metric.label}
+                </p>
+                <p className="mt-3 break-words text-3xl font-black text-slate-900">
+                  {metric.value}
+                </p>
+                <p className="mt-2 text-xs text-slate-400">
+                  {metric.hint}
+                </p>
+              </section>
+            ))}
+          </div>
+
+          <section className="panel p-5">
+            <p className="text-sm font-semibold text-slate-700">
+              Checked target
+            </p>
+            <p className="mt-1 break-all font-mono text-sm text-slate-600">
+              {result.target}
+            </p>
+            <p className="mt-2 text-xs text-slate-400">
+              Checked {new Date(result.checkedAt).toLocaleString()}
+            </p>
+            <p className="mt-4 text-xs leading-5 text-slate-500">
+              DataForSEO Rank is DataForSEO&apos;s own backlink-based metric;
+              it is not Moz Domain Authority (DA) or Page Authority (PA).
+            </p>
+          </section>
+        </>
+      )}
+    </div>
   );
 }
 

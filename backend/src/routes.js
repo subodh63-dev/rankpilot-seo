@@ -1,4 +1,6 @@
 import express from "express";
+import rateLimit from "express-rate-limit";
+import cron from "node-cron";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import multer from "multer";
@@ -8,6 +10,11 @@ import XLSX from "xlsx";
 
 import { detectIndiaLocation } from "./services/location/indiaLocation.js";
 import { sendOtpEmail } from "./services/email.js";
+import {
+  dataForSeoAuthorityCheck,
+  InvalidAuthorityTargetError
+} from "./services/authority/dataforseo.js";
+import oauthRoutes from "./routes/oauth.js";
 
 import {
   User,
@@ -31,6 +38,7 @@ import {
 } from "./config/queue.js";
 
 const router = express.Router();
+router.use(oauthRoutes);
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -760,6 +768,31 @@ router.post("/admin/login", async (req, res, next) => {
 // ==========================================
 
 router.use(requireAuth);
+
+const authorityCheckLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 10,
+  keyGenerator: req => String(req.user.id),
+  message: {
+    message: "Too many website checks. Please try again in a minute."
+  }
+});
+
+router.post(
+  "/authority/check",
+  authorityCheckLimiter,
+  async (req, res, next) => {
+    try {
+      res.json(await dataForSeoAuthorityCheck(req.body?.target));
+    } catch (error) {
+      if (error instanceof InvalidAuthorityTargetError) {
+        return res.status(400).json({ message: error.message });
+      }
+
+      next(error);
+    }
+  }
+);
 
 // ==========================================
 // ADMIN ROUTES
@@ -1779,12 +1812,20 @@ router.get(
         });
       }
 
+      const state = await job.getState();
+      const result = job.returnvalue || null;
+      const ranking = state === "completed" && result?.resultId
+        ? await RankingResult.findById(result.resultId).lean()
+        : null;
+
       res.json({
         id: job.id,
-        state: await job.getState(),
+        keyword: job.data.keyword || null,
+        state,
         progress: job.progress,
         failedReason: job.failedReason || null,
-        result: job.returnvalue || null
+        result,
+        ranking
       });
     } catch (error) {
       next(error);
@@ -1897,6 +1938,44 @@ router.post(
 // ==========================================
 
 router.get(
+  "/projects/:projectId/results/:resultId/serp",
+  async (req, res, next) => {
+    try {
+      const project = await ownedProject(req, res);
+      if (!project) return;
+
+      if (!/^[a-f\d]{24}$/i.test(req.params.resultId)) {
+        return res.status(404).json({
+          message: "Ranking result not found"
+        });
+      }
+
+      const result = await RankingResult.findOne({
+        _id: req.params.resultId,
+        project: project._id
+      })
+        .select("keywordText depth serpResults")
+        .lean();
+
+      if (!result) {
+        return res.status(404).json({
+          message: "Ranking result not found"
+        });
+      }
+
+      res.json({
+        keywordText: result.keywordText,
+        depth: result.depth,
+        hasSerpResults: Array.isArray(result.serpResults),
+        results: result.serpResults || []
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+router.get(
   "/projects/:projectId/results",
   async (req, res, next) => {
     try {
@@ -1906,7 +1985,8 @@ router.get(
         project: req.params.projectId
       })
         .sort({ checkedAt: -1 })
-        .limit(1000);
+        .limit(1000)
+        .select("-serpResults");
 
       res.json(results);
     } catch (error) {
@@ -2040,9 +2120,22 @@ router.post(
     try {
       if (!await ownedProject(req, res)) return;
 
+      const cronExpression =
+        req.body.cron === undefined ||
+        req.body.cron === null ||
+        req.body.cron === ""
+          ? "0 6 * * *"
+          : String(req.body.cron).trim();
+
+      if (!cronExpression || !cron.validate(cronExpression)) {
+        return res.status(400).json({
+          message: "Enter a valid cron expression."
+        });
+      }
+
       const schedule = await Schedule.create({
         project: req.params.projectId,
-        cron: req.body.cron || "0 6 * * *",
+        cron: cronExpression,
         depth: parseDepth(req.body.depth),
         location: req.body.location || "India",
         device:

@@ -20,6 +20,10 @@ const userSchema = new Schema({
     lowercase: true,
     trim: true
   },
+  emailVerified: {
+    type: Boolean,
+    default: undefined
+  },
   passwordHash: {
     type: String,
     required: true
@@ -153,6 +157,13 @@ competitorSchema.index(
 // RANKING RESULTS
 // ==========================================
 
+const serpResultSchema = new Schema({
+  position: Number,
+  title: String,
+  domain: String,
+  url: String
+}, { _id: false });
+
 const resultSchema = new Schema({
   project: {
     type: Schema.Types.ObjectId,
@@ -203,7 +214,11 @@ const resultSchema = new Schema({
     domain: String,
     position: Number,
     url: String
-  }]
+  }],
+  serpResults: {
+    type: [serpResultSchema],
+    default: undefined
+  }
 }, { timestamps: true });
 
 // ==========================================
@@ -246,6 +261,33 @@ const scheduleSchema = new Schema({
 
 export const User =
   mongoose.models.User || model("User", userSchema);
+
+const oauthIdentitySchema = new Schema({
+  provider: {
+    type: String,
+    enum: ["google", "github"],
+    required: true
+  },
+  subject: {
+    type: String,
+    required: true
+  },
+  user: {
+    type: Schema.Types.ObjectId,
+    ref: "User",
+    required: true
+  }
+}, { timestamps: true });
+
+oauthIdentitySchema.index(
+  { provider: 1, subject: 1 },
+  { unique: true }
+);
+oauthIdentitySchema.index({ user: 1 });
+
+export const OAuthIdentity =
+  mongoose.models.OAuthIdentity ||
+  model("OAuthIdentity", oauthIdentitySchema);
 
 export const Project =
   mongoose.models.Project || model("Project", projectSchema);

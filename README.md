@@ -12,7 +12,7 @@ A multi-user starter SaaS for tracking a domain across Google's top 100 organic 
 
 ## Important
 This project uses an official SERP data provider. It does **not** scrape Google HTML.
-A top-100 request may cost more than a top-10 request; check provider pricing and limits.
+A top-100 request may cost more than a top-10 request; with SerpApi it can require up to 10 searches per keyword. Check provider pricing and limits.
 The provider adapters are starter integrations. Confirm current endpoint parameters and account permissions with your provider before production use.
 
 ## Requirements
@@ -37,6 +37,16 @@ cd backend
 npm run worker
 ```
 
+### Scheduler (optional, separate terminal)
+```bash
+cd backend
+npm run scheduler
+```
+
+The scheduler runs enabled project schedules using the server timezone. If a
+minute tick is delayed, it checks for a due occurrence on the next tick and
+queues one catch-up run rather than replaying every missed interval.
+
 ### 3. Frontend (third terminal)
 ```bash
 cd frontend
@@ -52,13 +62,40 @@ Set `SERP_PROVIDER=dataforseo` or `SERP_PROVIDER=serpapi`.
 For flexible switching, change this environment variable and restart the worker.
 Never expose provider credentials in frontend code.
 
+### Website authority and spam checks
+The dashboard's Authority Check accepts public domains and page URLs worldwide.
+It uses the DataForSEO Backlinks Summary API with the existing
+`DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` backend credentials. The returned
+DataForSEO Rank is a provider-specific backlink metric on a 0-100 scale; it is
+not Moz Domain Authority (DA) or Page Authority (PA). The endpoint also returns
+the target and backlink spam scores. Each check may incur DataForSEO charges,
+and RankPilot limits each signed-in user to 10 checks per minute.
+
+### Social sign-in
+Set the provider client IDs and secrets in `backend/.env`, along with the public API and frontend origins:
+```env
+API_PUBLIC_URL=http://localhost:4000
+FRONTEND_ORIGIN=http://localhost:3000
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+```
+
+Register these callback URLs with each provider:
+- `http://localhost:4000/api/auth/oauth/google/callback`
+- `http://localhost:4000/api/auth/oauth/github/callback`
+
+For production, replace `localhost:4000` with the public API origin. Social sign-in requires a verified email address.
+
 ## First-use flow
 1. Register a user.
 2. Create a project with the domain to track.
 3. Add competitors (optional).
 4. Add keywords manually or upload a CSV with a `keyword` column.
 5. Start a rank check. Choose country, city, device and depth (10–100).
-6. Review results and export CSV.
+6. Expand a check in Latest ranking results to view its saved organic listings. Select Top 100 and run a new check to fetch positions 1–100.
+7. Review results and export CSV.
 
 ## CSV format
 ```csv
@@ -76,6 +113,7 @@ LT panel manufacturer in Noida,Noida,mobile
 - `POST /api/projects/:projectId/check`
 - `GET /api/projects/:projectId/jobs/:jobId`
 - `GET /api/projects/:projectId/results`
+- `GET /api/projects/:projectId/results/:resultId/serp`
 - `GET /api/projects/:projectId/history`
 - `GET /api/projects/:projectId/export`
 - `POST /api/projects/:projectId/schedules`

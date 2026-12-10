@@ -116,16 +116,27 @@ const worker = new Worker(
       throw new Error("SERP provider returned an invalid result");
     }
 
+    const serpResults = items
+      .filter(item => Number.isFinite(Number(item.position)))
+      .map(item => ({
+        position: Number(item.position),
+        title: String(item.title || ""),
+        domain: normalizeDomain(item.domain || item.url),
+        url: String(item.url || "")
+      }))
+      .filter(item => item.position <= requestedDepth)
+      .sort((a, b) => a.position - b.position);
+
     await job.updateProgress({
       percent: 60,
       stage: "Matching domains",
       keyword: actualKeywordText
     });
 
-    const target = findDomainResult(items, targetDomain);
+    const target = findDomainResult(serpResults, targetDomain);
 
     const competitorRows = competitors.map(comp => {
-      const found = findDomainResult(items, comp);
+      const found = findDomainResult(serpResults, comp);
 
       return {
         domain: comp,
@@ -150,6 +161,7 @@ const worker = new Worker(
       depth: requestedDepth,
       location: effectiveLocation,
       device: effectiveDevice,
+      serpResults,
       competitors: competitorRows,
       checkedAt
     });
@@ -174,7 +186,7 @@ const worker = new Worker(
     console.log("Location sent to SerpApi:", effectiveLocation);
     console.log("Device sent to SerpApi:", effectiveDevice);
     console.log("Requested depth:", requestedDepth);
-    console.log("Organic results received:", items.length);
+    console.log("Organic results received:", serpResults.length);
     console.log("Target ranking:", target ? target.position : "Not found");
 
     if (target) {
@@ -212,7 +224,7 @@ const worker = new Worker(
   },
   {
     connection,
-    concurrency: 3,
+    concurrency: 1,
     limiter: {
       max: 10,
       duration: 1000

@@ -16,13 +16,11 @@ export async function serpApiSearch({
   const requestedLocation = String(location || "India").trim();
   const requestedDevice = String(device || "desktop").toLowerCase();
   const requestedDepth = Math.min(100, Math.max(10, Number(depth) || 10));
+  const pageSize = 10;
 
   const all = [];
 
-  // Keep one page for now, matching your existing implementation.
-  const pages = 1;
-
-  for (let page = 0; page < pages; page++) {
+  for (let start = 0; start < requestedDepth; start += pageSize) {
     const params = {
       engine: "google",
       q: keyword,
@@ -32,8 +30,8 @@ export async function serpApiSearch({
       hl: "en",
       device: requestedDevice,
       api_key: key,
-      start: page * 10,
-      num: 10
+      start,
+      num: pageSize
     };
 
     const { data } = await axios.get(
@@ -44,21 +42,22 @@ export async function serpApiSearch({
       }
     );
 
-    // Log the location information returned by SerpApi.
-    console.log("========== SERPAPI LOCATION DEBUG ==========");
-    console.log("Keyword:", keyword);
-    console.log("Location requested:", requestedLocation);
-    console.log(
-      "SerpApi location requested:",
-      data.search_parameters?.location_requested || "Not returned"
-    );
-    console.log(
-      "SerpApi location used:",
-      data.search_parameters?.location_used || "Not returned"
-    );
-    console.log("Google domain:", data.search_parameters?.google_domain);
-    console.log("Google country:", data.search_parameters?.gl);
-    console.log("============================================");
+    if (start === 0) {
+      console.log("========== SERPAPI LOCATION DEBUG ==========");
+      console.log("Keyword:", keyword);
+      console.log("Location requested:", requestedLocation);
+      console.log(
+        "SerpApi location requested:",
+        data.search_parameters?.location_requested || "Not returned"
+      );
+      console.log(
+        "SerpApi location used:",
+        data.search_parameters?.location_used || "Not returned"
+      );
+      console.log("Google domain:", data.search_parameters?.google_domain);
+      console.log("Google country:", data.search_parameters?.gl);
+      console.log("============================================");
+    }
 
     if (data.error) {
       throw new Error(`SerpApi error: ${data.error}`);
@@ -66,9 +65,15 @@ export async function serpApiSearch({
 
     const organic = data.organic_results || [];
 
-    for (const item of organic) {
+    for (let index = 0; index < organic.length; index += 1) {
+      const item = organic[index];
+      const providerPosition = Number(item.position);
       all.push({
-        position: Number(item.position || all.length + 1),
+        position:
+          providerPosition > start
+            ? providerPosition
+            : start + index + 1,
+        title: item.title || "",
         url: item.link,
         domain: item.domain || host(item.link)
       });
